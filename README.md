@@ -28,8 +28,21 @@ The work is in the real codebases, not a standalone copy, so every change runs a
 - **ABCA, Cedar rule `write_ci_workflows`:** the agent needs human approval before editing `.github/workflows/*`. The rule is kept in sync with its CDK copy, the approval metrics and the tests.
 - **Agentic platform, `.github/workflows/ci.yml`:** lint, unit tests and a gitleaks scan on every PR. On the base commit both gates are already red: 119 ruff errors, and tests for agents that no longer exist. That shows why the CI is needed.
 
-### J1 / J2
-Added in later commits (see the branches).
+### J1: three tests for an AI-proposed design (ABCA)
+`cdk/test/handlers/shared/orchestration-task-graph-j1.test.ts`. The AI proposed: "add `depends_on`, scan every minute, start tasks whose dependencies are COMPLETED". The same three tests run against a literal fake of that design and against the E1 code.
+
+| Test | Scan-every-minute design | E1 code |
+|---|---|---|
+| Two scans at the same time | starts B twice | starts B once (conditional claim) |
+| A failed or cancelled | B still pending after 1,440 scans | A failed, B skipped |
+| A cycle | accepted, stuck forever | rejected at submit |
+
+### J2: secure `get_invoice` tool (agentic platform)
+`src/agentic_platform/tool/billing/get_invoice_tool.py` with 26 tests in `tests/unit/tool/billing/`. It fixes a tool that built the URL from model input, used an admin key from a repo `.env`, stored the user's token, and logged headers.
+
+- **Fixed destination:** the base URL is https from config; the model may pass only `invoice_id` (`INV-` + 6–12 digits); no redirects; GET only.
+- **Key handling:** a read-only key from Secrets Manager, never logged.
+- **Caller scoping:** the caller comes from the verified auth context, the owner is re-checked on the response, and "not yours" looks the same as "not found".
 
 ## Running the tests (no AWS needed)
 
@@ -37,6 +50,10 @@ Added in later commits (see the branches).
 # ABCA (Node 22, yarn 1): from the repo root
 yarn install --ignore-engines
 cd cdk
-node ../node_modules/jest/bin/jest.js test/handlers/shared/orchestration-task-graph.test.ts --coverage=false
+node ../node_modules/jest/bin/jest.js test/handlers/shared/orchestration-task-graph --coverage=false   # E1 + J1
 node ../node_modules/typescript/bin/tsc --noEmit -p .
+
+# agentic platform (uv)
+uv sync
+uv run pytest tests/unit/tool/billing/test_get_invoice_tool.py   # J2
 ```
