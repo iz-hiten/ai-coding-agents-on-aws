@@ -117,6 +117,7 @@ export const RULE_ID_ALLOWLIST = new Set<string>([
   'push_to_protected_branch',
   'write_credentials',
   'write_env_files',
+  'write_ci_workflows',
   // Extend this allowlist carefully — each entry is a permanent custom
   // metric dimension value with ongoing CloudWatch cost. Grow when
   // operators need per-rule visibility; collapse to ``other`` otherwise.

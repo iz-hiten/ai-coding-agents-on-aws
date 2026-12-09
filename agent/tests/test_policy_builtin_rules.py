@@ -173,6 +173,14 @@ BUILTIN_RULES: dict[str, tuple[str, list[Call], Call]] = {
         [Call("Write", ".aws/credentials"), Call("Edit", "credentials.json")],
         Call("Write", "src/auth/login.py"),
     ),
+    "write_ci_workflows": (
+        "soft",
+        [
+            Call("Write", ".github/workflows/ci.yml"),
+            Call("Edit", "/workspace/repo/.github/workflows/release.yaml"),
+        ],
+        Call("Write", ".github/ISSUE_TEMPLATE/bug.md"),
+    ),
 }
 
 # Every task type a workflow can run as: the Cedar principal. A built-in rule

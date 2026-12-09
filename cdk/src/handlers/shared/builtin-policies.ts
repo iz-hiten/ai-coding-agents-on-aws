@@ -212,4 +212,16 @@ when { context.file_path like "*.env" };
 @category("auth")
 forbid (principal, action == Agent::Action::"write_file", resource)
 when { context.file_path like "*credentials*" };
+
+// Writes to GitHub Actions workflow files. A workflow runs with the repo's
+// CI secrets and token on the next push, so an agent edit there is a supply-chain
+// change, not a code change: a human approves it first. Write and Edit only;
+// 600s window, high severity.
+@tier("soft")
+@rule_id("write_ci_workflows")
+@approval_timeout_s("600")
+@severity("high")
+@category("ci")
+forbid (principal, action == Agent::Action::"write_file", resource)
+when { context.file_path like "*.github/workflows/*" };
 `;

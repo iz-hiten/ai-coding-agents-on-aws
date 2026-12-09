@@ -8,7 +8,7 @@ import cedarpy  # noqa: F401
 import pytest
 
 import policy
-from policy import PolicyEngine, _validate_constants
+from policy import Outcome, PolicyEngine, _validate_constants
 
 
 class TestNewTaskPermissions:
@@ -143,15 +143,19 @@ class TestProtectedPaths:
         result = engine.evaluate_tool_use("Write", {"file_path": "src/app.ts"})
         assert result.allowed is True
 
-    def test_allows_write_to_github_workflows(self):
+    # Workflow files are gated, not blocked: the soft-deny rule write_ci_workflows
+    # pauses the call for a human instead of refusing it.
+    def test_write_to_github_workflows_needs_approval(self):
         engine = PolicyEngine(task_type="new_task", repo="owner/repo")
         result = engine.evaluate_tool_use("Write", {"file_path": ".github/workflows/ci.yml"})
-        assert result.allowed is True
+        assert result.outcome == Outcome.REQUIRE_APPROVAL
 
-    def test_allows_edit_to_github_workflows(self):
+    def test_edit_to_github_workflows_needs_approval(self):
         engine = PolicyEngine(task_type="new_task", repo="owner/repo")
-        result = engine.evaluate_tool_use("Edit", {"file_path": ".github/workflows/deploy.yml"})
-        assert result.allowed is True
+        result = engine.evaluate_tool_use(
+            "Edit", {"file_path": "/workspace/abc123/.github/workflows/deploy.yml"}
+        )
+        assert result.outcome == Outcome.REQUIRE_APPROVAL
 
 
 class TestDestructiveBashCommands:
