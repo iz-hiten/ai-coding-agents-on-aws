@@ -17,88 +17,15 @@
  *  SOFTWARE.
  */
 
-import { BatchWriteCommand, GetCommand, PutCommand, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
+import { QueryCommand } from '@aws-sdk/lib-dynamodb';
 import { releaseReadyChildren } from '../../../src/handlers/shared/orchestration-release';
 import { loadOrchestration } from '../../../src/handlers/shared/orchestration-store';
 import { submitTaskGraph, taskGraphOrchestrationId } from '../../../src/handlers/shared/orchestration-task-graph';
+import { createTaskCore, ddb, resetFakeOrchestrationTable, rows, send, setChildStatus, type Item } from './fake-orchestration-table';
 
 jest.mock('../../../src/handlers/shared/logger', () => ({
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn() },
 }));
-
-// ── Stateful in-memory OrchestrationTable ────────────────────────────
-// Models what this path issues: Get/Put/BatchWrite/Query by partition, and
-// Update with a SET/REMOVE list plus the two conditions the release path uses
-// (`child_status IN (:blocked, :ready)` for the claim, `child_status = :releasing`
-// for finalize/rollback). Modelling the claim matters: a fake that ignores
-// `:releasing` lets two releasers through and hides the exactly-once guard.
-type Item = Record<string, unknown>;
-const rows = new Map<string, Item>();
-const keyOf = (k: Item) => `${String(k.orchestration_id)}|${String(k.sub_issue_id)}`;
-
-function conditionalFailure(): Error {
-  const e = new Error('The conditional request failed');
-  e.name = 'ConditionalCheckFailedException';
-  return e;
-}
-
-function applyUpdate(input: Item): void {
-  const key = keyOf(input.Key as Item);
-  const current = rows.get(key);
-  const vals = (input.ExpressionAttributeValues ?? {}) as Item;
-  const cond = input.ConditionExpression as string | undefined;
-  if (cond) {
-    const status = current?.child_status;
-    const ok = cond.includes('child_status IN')
-      ? status === vals[':blocked'] || status === vals[':ready']
-      : cond === 'child_status = :releasing' ? status === vals[':releasing'] : false;
-    if (!ok) throw conditionalFailure();
-  }
-  const next: Item = { ...(current ?? (input.Key as Item)) };
-  const [setPart, removePart] = String(input.UpdateExpression).split(/\s+REMOVE\s+/);
-  for (const assignment of setPart.replace(/^SET\s+/, '').split(',')) {
-    const [attr, placeholder] = assignment.split('=').map((s) => s.trim());
-    next[attr] = vals[placeholder];
-  }
-  for (const attr of (removePart ?? '').split(',').map((s) => s.trim()).filter(Boolean)) delete next[attr];
-  rows.set(key, next);
-}
-
-const send = jest.fn(async (cmd: unknown) => {
-  if (cmd instanceof GetCommand) return { Item: rows.get(keyOf(cmd.input.Key as Item)) };
-  if (cmd instanceof PutCommand) {
-    rows.set(keyOf(cmd.input.Item as Item), cmd.input.Item as Item);
-    return {};
-  }
-  if (cmd instanceof BatchWriteCommand) {
-    for (const reqs of Object.values(cmd.input.RequestItems ?? {})) {
-      for (const r of reqs) rows.set(keyOf(r.PutRequest!.Item as Item), r.PutRequest!.Item as Item);
-    }
-    return {};
-  }
-  if (cmd instanceof QueryCommand) {
-    const oid = (cmd.input.ExpressionAttributeValues as Item)[':oid'];
-    return { Items: [...rows.values()].filter((i) => i.orchestration_id === oid) };
-  }
-  if (cmd instanceof UpdateCommand) {
-    applyUpdate(cmd.input as Item);
-    return {};
-  }
-  throw new Error(`fake DDB: unhandled ${String((cmd as object).constructor.name)}`);
-});
-const ddb = { send } as never;
-
-// createTaskCore stand-in: a task per call, branch named after the task.
-let taskSeq = 0;
-const createTaskCore = jest.fn(async (..._args: unknown[]) => {
-  taskSeq += 1;
-  const taskId = `task-${taskSeq}`;
-  return {
-    statusCode: 201,
-    headers: {},
-    body: JSON.stringify({ data: { task_id: taskId, branch_name: `bgagent/${taskId}/work` } }),
-  };
-});
 
 const TABLE = 'OrchestrationTable';
 const NOW = '2026-12-09T10:00:00.000Z';
@@ -128,10 +55,7 @@ async function childStatus(orchestrationId: string): Promise<Record<string, stri
 }
 
 beforeEach(() => {
-  rows.clear();
-  send.mockClear();
-  createTaskCore.mockClear();
-  taskSeq = 0;
+  resetFakeOrchestrationTable();
 });
 
 describe('submitTaskGraph', () => {
@@ -150,11 +74,7 @@ describe('submitTaskGraph', () => {
     // A succeeds; release B the way the reconciler does (fresh snapshot, full
     // child set). Nothing here is new code: it proves the seeded rows carry
     // what the existing release path needs to stack B on A.
-    applyUpdate({
-      Key: { orchestration_id: result.orchestrationId, sub_issue_id: 'add-column' },
-      UpdateExpression: 'SET child_status = :s',
-      ExpressionAttributeValues: { ':s': 'succeeded' },
-    });
+    setChildStatus(result.orchestrationId, 'add-column', 'succeeded');
     const snap = await loadOrchestration(ddb, TABLE, result.orchestrationId);
     const b = snap!.children.find((c) => c.sub_issue_id === 'add-endpoint')!;
     await releaseReadyChildren(ddb, TABLE, [{ ...b, child_status: 'ready' }], snap!.meta.release_context, createTaskCore as never, NOW, snap!.children);
